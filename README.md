@@ -81,4 +81,4 @@ I searched local Produck workflows; none fit this software-engineering task. Net
 
 ## Submission status
 
-The demo script and hand-in write-up are drafts. The public repository and video have not been published. See [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md), [docs/HANDIN_WRITEUP.md](docs/HANDIN_WRITEUP.md), the [practice task review](docs/PRACTICE_TASK_REVIEW.md), and the [contract compliance matrix](docs/CONTRACT_COMPLIANCE.md).
+The demo script and hand-in write-up are drafts. The public repository has been published; no demo video has been rendered. See [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md), the [video generation report](docs/VIDEO_GENERATION_REPORT.md), [docs/HANDIN_WRITEUP.md](docs/HANDIN_WRITEUP.md), the [practice task review](docs/PRACTICE_TASK_REVIEW.md), and the [contract compliance matrix](docs/CONTRACT_COMPLIANCE.md).
