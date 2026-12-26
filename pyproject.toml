@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools==75.8.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flame-search-engine"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi==0.168.5",
+  "uvicorn[standard]==0.58.0",
+  "pydantic==2.14.4",
+  "httpx==0.28.1",
+  "beautifulsoup4==4.13.3",
+  "lxml==6.2.1",
+  "python-dotenv==1.0.1",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0", "pytest-asyncio==1.5.0", "respx==0.23.1"]
+browser = ["playwright==1.66.1"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
