@@ -14,22 +14,22 @@ REPLIES = "".join(f"<h3>Reply {i}</h3><p>Forum member {i} shares a diagnostic st
 FORUM_HTML = f"<html><head><title>Pump trips after 20 minutes</title></head><body><main><h1>Pump trips after 20 minutes</h1><p>Question: Has anyone found a lasting fix?</p>{REPLIES}</main></body></html>"
 
 
-def make_service(valid=True):
+def make_service(valid=True, login_html=LOGIN_HTML):
     state = {"posts": 0}
     async def handler(request: httpx.Request):
         path = request.url.path
         if path == "/login" and request.method == "GET":
-            return httpx.Response(200, text=LOGIN_HTML, headers={"content-type": "text/html"})
+            return httpx.Response(200, text=login_html, headers={"content-type": "text/html"})
         if path == "/login" and request.method == "POST":
             state["posts"] += 1
             values = parse_qs(request.content.decode())
             if valid and values.get("username") == ["tester"] and values.get("password") == ["good-pass"] and values.get("csrf") == ["token-1"]:
                 return httpx.Response(303, headers={"location": "/questions/pump-trips", "set-cookie": "session=valid; Path=/"})
-            return httpx.Response(200, text=LOGIN_HTML, headers={"content-type": "text/html"})
+            return httpx.Response(200, text=login_html, headers={"content-type": "text/html"})
         if path == "/questions/pump-trips":
             if request.headers.get("cookie") == "session=valid":
                 return httpx.Response(200, text=FORUM_HTML, headers={"content-type": "text/html"})
-            return httpx.Response(200, text=LOGIN_HTML, headers={"content-type": "text/html"})
+            return httpx.Response(200, text=login_html, headers={"content-type": "text/html"})
         return httpx.Response(404)
     transport = httpx.MockTransport(handler)
     validator = lambda url: url
@@ -56,6 +56,28 @@ async def test_authorized_csrf_login_retrieves_all_fourteen_replies_and_fix():
 @pytest.mark.asyncio
 async def test_invalid_credentials_return_login_required_and_no_login_shell_content():
     service, account, _state = make_service(valid=False)
+    outline = await service.inspect(InspectRequest(contract="agent-search/1", url=QUESTION, query="pump", account=account))
+    assert outline.outline == []
+    assert outline.warnings[0].code == "login_required"
+    opened = await service.open(OpenRequest(contract="agent-search/1", url=QUESTION, slice_id="section_1_login", account=account))
+    assert opened.content == ""
+    assert opened.warnings[0].code == "login_required"
+
+
+@pytest.mark.asyncio
+async def test_parser_fallback_keeps_malformed_login_shell_content_private(monkeypatch):
+    from app.utils import html_parsing
+
+    malformed_login = "<html xmlns:broken><title>Sign in</title><form method='post' action='/login'><input type='hidden' name='csrf' value='token-1'><input name='username'><input type='password' name='password'></form>"
+    original = html_parsing.BeautifulSoup
+
+    def fail_lxml(markup, parser):
+        if parser == "lxml":
+            raise ValueError("malformed namespace")
+        return original(markup, parser)
+
+    monkeypatch.setattr(html_parsing, "BeautifulSoup", fail_lxml)
+    service, account, _state = make_service(valid=False, login_html=malformed_login)
     outline = await service.inspect(InspectRequest(contract="agent-search/1", url=QUESTION, query="pump", account=account))
     assert outline.outline == []
     assert outline.warnings[0].code == "login_required"

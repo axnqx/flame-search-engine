@@ -40,10 +40,38 @@ def _table_content(table: Tag) -> tuple[str, str]:
     caption = table.find("caption")
     title = caption.get_text(" ", strip=True) if caption else "Table"
     rows: list[list[str]] = []
+    spanning: dict[int, tuple[str, int]] = {}
     for row in table.find_all("tr"):
-        cells = [" ".join(cell.stripped_strings) for cell in row.find_all(["th", "td"], recursive=False)]
-        if cells:
-            rows.append(cells)
+        if row.find_parent("table") is not table:
+            continue
+        values: dict[int, str] = {}
+        next_spanning: dict[int, tuple[str, int]] = {}
+        for column, (value, remaining) in spanning.items():
+            values[column] = value
+            if remaining > 1:
+                next_spanning[column] = (value, remaining - 1)
+        spanning = next_spanning
+        for cell in row.find_all(["th", "td"], recursive=False):
+            value = " ".join(cell.stripped_strings)
+            try:
+                colspan = max(1, min(int(cell.get("colspan", 1)), 256))
+            except (TypeError, ValueError):
+                colspan = 1
+            try:
+                rowspan = max(1, min(int(cell.get("rowspan", 1)), 10000))
+            except (TypeError, ValueError):
+                rowspan = 1
+            column = 0
+            while any(column + offset in values for offset in range(colspan)):
+                column += 1
+            for offset in range(colspan):
+                target = column + offset
+                values[target] = value
+                if rowspan > 1:
+                    spanning[target] = (value, rowspan - 1)
+        if values:
+            width = max(values) + 1
+            rows.append([values.get(column, "") for column in range(width)])
     if not rows:
         return title, ""
     width = max(map(len, rows))

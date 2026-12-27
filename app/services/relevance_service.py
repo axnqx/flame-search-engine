@@ -12,13 +12,29 @@ ROLE_INTENTS = {
     "event planning": {"event", "festival", "venue", "capacity", "permit", "crowd", "schedule", "vendor", "stage", "sanitation"},
 }
 
+ROLE_ALIASES = {
+    "emergency response": (
+        "disaster relief",
+        "relief coordinator",
+        "emergency management",
+        "emergency response",
+    ),
+    "event planning": (
+        "event planner",
+        "event planning",
+        "festival planner",
+        "festival",
+    ),
+}
+
 def _role_terms(role: str | None) -> set[str]:
     if not role:
         return set()
     normalized = normalize_text(role)
     known = set()
     for name, values in ROLE_INTENTS.items():
-        if name in normalized or any(word in normalized for word in name.split()):
+        aliases = ROLE_ALIASES.get(name, ())
+        if name in normalized or any(alias in normalized for alias in aliases):
             known.update(values)
     return known | set(terms(role))
 

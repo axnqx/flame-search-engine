@@ -23,3 +23,12 @@ def test_login_detection_recovers_from_malformed_namespace_markup(monkeypatch):
 
     monkeypatch.setattr(html_parsing, "BeautifulSoup", fail_lxml)
     assert is_login_shell("https://site.example/forum", html)
+
+
+def test_actual_namespace_markup_is_parsed_with_installed_lxml():
+    from app.utils.html_parsing import parse_html
+
+    html = "<html xmlns:broken><title>Sign in</title><form><input type='password'></form>"
+    soup = parse_html(html)
+    assert soup.title.get_text(strip=True) == "Sign in"
+    assert soup.select_one('input[type="password"]') is not None
