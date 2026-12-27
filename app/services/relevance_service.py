@@ -36,6 +36,8 @@ def _role_terms(role: str | None) -> set[str]:
         aliases = ROLE_ALIASES.get(name, ())
         if name in normalized or any(alias in normalized for alias in aliases):
             known.update(values)
+    # Keep the literal role words as a weak signal for custom roles, while
+    # letting the intent vocabulary do the useful semantic matching.
     return known | set(terms(role))
 
 def rank_documents(query: str, documents: list[dict], role: str | None = None) -> list[float]:
@@ -79,6 +81,10 @@ def rank_documents(query: str, documents: list[dict], role: str | None = None) -
             score += 2.0
         matched_role_terms = role_terms.intersection(terms(title + " " + body))
         score += min(8.0, 2.0 * len(matched_role_terms))
+        if role and normalize_text(role) in normalized_title:
+            score += 3.0
+        elif role and normalize_text(role) in normalized_body:
+            score += 1.5
         trust = float(document.get("trust", 0.5))
         score += 0.2 * max(0.0, min(1.0, trust))
         output.append(round(score, 6))

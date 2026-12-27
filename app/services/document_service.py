@@ -1,5 +1,6 @@
 """Fetch, authenticate, parse, and cache documents and their slices."""
 from __future__ import annotations
+import asyncio
 import hashlib
 from app.exceptions import EngineError
 from app.extractors.html import extract_document
@@ -16,6 +17,7 @@ class DocumentService:
         self.auth = auth or AuthenticationService()
         self.cache = cache or BoundedCache()
         self.validator = validator
+        self._inflight: dict[str, asyncio.Task] = {}
 
     def _key(self, url: str, account) -> str:
         return hashlib.sha256(f"{url}\0{account_namespace(account)}".encode()).hexdigest()
@@ -27,6 +29,19 @@ class DocumentService:
             cached = self.cache.get(key)
             if cached is not None:
                 return cached
+            existing = self._inflight.get(key)
+            if existing is not None:
+                return await asyncio.shield(existing)
+            task = asyncio.create_task(self._load(validated, account, key))
+            self._inflight[key] = task
+            try:
+                return await asyncio.shield(task)
+            finally:
+                if self._inflight.get(key) is task:
+                    self._inflight.pop(key, None)
+        return await self._load(validated, account, key)
+
+    async def _load(self, validated: str, account, key: str) -> Document:
         fetched = await self.fetcher.fetch(validated)
         html = fetched.body.decode("utf-8", errors="replace")
         auth_result = await self.auth.authorize(fetched.url, account, html, self.fetcher, initial_status=fetched.status_code)
@@ -35,6 +50,7 @@ class DocumentService:
             document = extract_document(fetched.url, html, modified_header=fetched.headers.get("last-modified"), status_code=fetched.status_code, content_type=fetched.headers.get("content-type", ""))
             document.slices.clear()
             document.warnings = [warning]
+            self.cache.put(key, document)
             return document
         if auth_result.cookie_header:
             fetched = await self.fetcher.fetch(validated, headers={"Cookie": auth_result.cookie_header})

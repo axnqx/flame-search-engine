@@ -11,6 +11,26 @@ def test_extracts_sections_and_table_with_stable_ids():
     assert document.published.isoformat() == "2025-04-03"
 
 
+def test_extracts_evidence_from_generic_content_blocks():
+    html = """<main><h1>Annual report</h1><div class='content'><span>Net property, plant and equipment was 12,345 million dollars.</span></div></main>"""
+    document = extract_document("https://example.org/report", html)
+    assert any("12,345 million dollars" in item.content for item in document.slices)
+
+
+def test_keeps_evidence_outside_a_partial_main_wrapper():
+    html = """<body><main><h1>Annual report</h1></main><div class='report-data'>Total assets were 98,765 million dollars.</div></body>"""
+    document = extract_document("https://example.org/report", html)
+    assert "98,765 million dollars" in document.text
+
+
+def test_chart_script_data_is_addressable_before_scripts_are_removed():
+    html = """<main><h1>Revenue</h1><figure class='chart'><figcaption>Quarterly revenue</figcaption><canvas></canvas></figure><script>const config = {labels: ['Q1', 'Q2'], datasets: [{data: [10, 20]}]};</script></main>"""
+    document = extract_document("https://example.org/revenue", html)
+    chart = next(item for item in document.slices if item.kind == "chart")
+    assert "Q1" in chart.content and "10" in chart.content and "20" in chart.content
+    assert not any(item["code"] == "partial" for item in document.warnings)
+
+
 def test_table_extraction_preserves_rowspan_and_colspan_alignment():
     html = """<main><table><caption>Balance sheet</caption>
     <tr><th rowspan="2">Year</th><th colspan="2">Assets</th></tr>
