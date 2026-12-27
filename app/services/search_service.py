@@ -1,6 +1,8 @@
 """Search through a supplied benchmark source or a configurable public provider."""
 from __future__ import annotations
+import asyncio
 from datetime import date, datetime, timedelta
+from email.utils import parsedate_to_datetime
 import json
 import os
 from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
@@ -10,6 +12,8 @@ from app.models import FindRequest, FindResponse, SearchResult
 from app.security.url_validation import validate_url
 from app.services.relevance_service import rank_documents
 from app.services.authentication_service import AuthenticationService
+from app.services.authentication_service import is_login_shell
+from app.extractors.html import extract_document
 from app.utils.html_parsing import parse_html
 
 
@@ -30,7 +34,10 @@ def _date(value) -> date | None:
         try:
             return datetime.fromisoformat(str(value).replace("Z", "+00:00")).date()
         except ValueError:
-            return None
+            try:
+                return parsedate_to_datetime(str(value)).date()
+            except (TypeError, ValueError, OverflowError):
+                return None
 
 
 def _trust(url: str) -> float:
@@ -50,6 +57,62 @@ class SearchService:
         self.default_search_url = default_search_url if default_search_url is not None else os.getenv("FLAME_SEARCH_URL", "https://html.duckduckgo.com/html/")
         self.auth = auth or AuthenticationService(validator=validator)
 
+    @staticmethod
+    def _json_rows(body) -> list[dict]:
+        if isinstance(body, list):
+            values = body
+        elif isinstance(body, dict):
+            values = []
+            for key in ("results", "items", "hits", "data"):
+                candidate = body.get(key)
+                if isinstance(candidate, list):
+                    values = candidate
+                    break
+        else:
+            values = []
+        rows: list[dict] = []
+        for item in values:
+            row = item.get("_source", item) if isinstance(item, dict) else {}
+            if not isinstance(row, dict):
+                continue
+            url = row.get("url") or row.get("link") or row.get("href")
+            if not url:
+                continue
+            title = row.get("title") or row.get("name") or row.get("headline") or url
+            snippet = row.get("snippet") or row.get("description") or row.get("summary") or row.get("text") or row.get("content") or row.get("body") or ""
+            published = row.get("date") or row.get("published") or row.get("published_at") or row.get("publishedAt") or row.get("datePublished")
+            rows.append({"url": url, "title": title, "date": published, "snippet": snippet})
+        return rows
+
+    async def _enrich_candidate(self, candidate: dict, cookie_header: str | None) -> dict:
+        """Fetch a result page so ranking and freshness use page evidence, not only snippets."""
+        try:
+            url = self.validator(str(candidate["url"]).strip())
+            headers = {"Cookie": cookie_header} if cookie_header else None
+            page = await self.fetcher.fetch(url, headers=headers)
+            html = page.body.decode("utf-8", errors="replace")
+            if is_login_shell(page.url, html):
+                return candidate
+            document = extract_document(
+                page.url,
+                html,
+                modified_header=page.headers.get("last-modified"),
+                status_code=page.status_code,
+                content_type=page.headers.get("content-type", ""),
+            )
+            if not candidate.get("date"):
+                candidate["date"] = document.published or document.modified or page.headers.get("last-modified")
+            candidate["text"] = " ".join(item for item in (document.title, document.text) if item)
+        except (EngineError, KeyError, TypeError, ValueError):
+            pass
+        return candidate
+
+    async def _bounded_enrich(self, candidate: dict, cookie_header: str | None) -> dict:
+        try:
+            return await asyncio.wait_for(self._enrich_candidate(candidate, cookie_header), timeout=4.0)
+        except (asyncio.TimeoutError, EngineError, KeyError, TypeError, ValueError):
+            return candidate
+
     async def find(self, request: FindRequest) -> FindResponse:
         search_base = request.source.search_url if request.source else self.default_search_url
         if not search_base:
@@ -67,10 +130,7 @@ class SearchService:
         if "json" in content_type:
             try:
                 body = json.loads(page.body)
-                values = body if isinstance(body, list) else body.get("results", []) if isinstance(body, dict) else []
-                for row in values:
-                    if isinstance(row, dict) and row.get("url"):
-                        candidates.append({"url": row["url"], "title": row.get("title") or row["url"], "date": row.get("date"), "snippet": row.get("snippet") or row.get("description") or ""})
+                candidates.extend(self._json_rows(body))
             except (ValueError, TypeError):
                 candidates = []
         else:
@@ -91,7 +151,15 @@ class SearchService:
                 if parent and not snippet_node and parent.name != "body":
                     snippet = " ".join(parent.stripped_strings)
                 time_node = anchor.find("time") or (parent.find("time") if parent else None)
-                candidates.append({"url": href, "title": title, "date": time_node.get("datetime") if time_node else None, "snippet": snippet})
+                raw_date = time_node.get("datetime") if time_node else (parent.get("data-date") if parent else None)
+                candidates.append({"url": href, "title": title, "date": raw_date, "snippet": snippet})
+
+        if candidates:
+            enriched = await asyncio.gather(
+                *(self._bounded_enrich(candidate, auth_result.cookie_header) for candidate in candidates[:10]),
+                return_exceptions=True,
+            )
+            candidates[:10] = [item if isinstance(item, dict) else candidate for item, candidate in zip(enriched, candidates[:10])]
 
         eligible: list[tuple[dict, SearchResult]] = []
         found: set[str] = set()
@@ -111,11 +179,12 @@ class SearchService:
                 continue
             title = " ".join(str(candidate.get("title", "")).split())[:300] or url
             snippet = " ".join(str(candidate.get("snippet", "")).split())
+            page_text = " ".join(str(candidate.get("text", "")).split())
             trust = _trust(url)
             role_text = f" for the {request.role} role" if request.role else ""
-            result = SearchResult(url=url, title=title, date=published, trust=trust, why=f"Title and snippet match the query{role_text}."[:300])
+            result = SearchResult(url=url, title=title, date=published, trust=trust, why=f"Title and page evidence match the query{role_text}."[:300])
             found.add(normalized)
-            eligible.append(({"title": title, "text": snippet, "trust": trust}, result))
+            eligible.append(({"title": title, "text": " ".join(item for item in (snippet, page_text) if item), "trust": trust}, result))
         scores = rank_documents(request.query, [item[0] for item in eligible], request.role)
         ranked = sorted((pair for pair in zip(scores, (item[1] for item in eligible)) if pair[0] > 0), key=lambda item: (-item[0], item[1].url))
         return FindResponse(results=[item for _, item in ranked[:MAX_RESULTS]])

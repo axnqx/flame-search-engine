@@ -1,6 +1,7 @@
 """Semantic HTML extraction into stable, addressable sections, tables, and charts."""
 from __future__ import annotations
 from datetime import date, datetime
+import json
 from urllib.parse import urlsplit
 import re
 from bs4 import BeautifulSoup, Tag
@@ -25,6 +26,13 @@ def slug(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", value.casefold()).strip("_")[:72] or "untitled"
 
 def _date_from_meta(soup: BeautifulSoup, names: tuple[str, ...]) -> date | None:
+    wanted = {item.casefold() for item in names}
+    for node in soup.find_all("meta"):
+        raw_name = node.get("property") or node.get("name") or node.get("itemprop")
+        if raw_name and str(raw_name).casefold() in wanted:
+            value = parse_date(str(node.get("content") or ""))
+            if value:
+                return value
     for name in names:
         for attr in ("property", "name", "itemprop"):
             node = soup.find(attrs={attr: name})
@@ -35,6 +43,59 @@ def _date_from_meta(soup: BeautifulSoup, names: tuple[str, ...]) -> date | None:
                     return value
     node = soup.find("time", attrs={"datetime": True})
     return parse_date(str(node.get("datetime"))) if node else None
+
+
+def _chart_payload(value, prefix: str = "") -> list[str]:
+    """Turn common chart JSON into compact, searchable evidence."""
+    output: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            label = f"{prefix}{key}" if not prefix else f"{prefix}.{key}"
+            if str(key).casefold() in {"labels", "data", "values", "series", "name"}:
+                output.extend(_chart_payload(item, label))
+            elif isinstance(item, (dict, list)):
+                output.extend(_chart_payload(item, label))
+    elif isinstance(value, list):
+        values = [str(item) for item in value if not isinstance(item, (dict, list))]
+        if values:
+            output.append(f"{prefix}: {', '.join(values)}")
+        for item in value:
+            if isinstance(item, (dict, list)):
+                output.extend(_chart_payload(item, prefix))
+    elif value is not None:
+        output.append(f"{prefix}: {value}")
+    return output
+
+
+def _chart_script_data(soup: BeautifulSoup) -> list[str]:
+    descriptions: list[str] = []
+    for script in soup.find_all("script"):
+        raw = script.string or script.get_text(" ", strip=True)
+        if not raw or not re.search(r"chart|graph|plot|series|dataset|labels", raw, re.I):
+            continue
+        parsed = None
+        if str(script.get("type", "")).casefold() in {"application/json", "application/ld+json"}:
+            try:
+                parsed = json.loads(raw)
+            except (TypeError, ValueError):
+                pass
+        if parsed is not None:
+            compact = _chart_payload(parsed)
+            if compact:
+                descriptions.append("Chart data | " + " | ".join(compact[:40]))
+                continue
+        labels = re.findall(r"labels\s*:\s*\[([^\]]+)\]", raw, re.I)
+        values = re.findall(r"(?:data|values)\s*:\s*\[([^\]]+)\]", raw, re.I)
+        pieces = []
+        for label_group in labels[:3]:
+            pieces.append("labels: " + ", ".join(re.findall(r"['\"]([^'\"]+)['\"]", label_group)))
+        for value_group in values[:3]:
+            numbers = re.findall(r"-?\d+(?:\.\d+)?", value_group)
+            if numbers:
+                pieces.append("values: " + ", ".join(numbers))
+        if pieces:
+            descriptions.append("Chart data | " + " | ".join(pieces))
+    return descriptions
 
 def _table_content(table: Tag) -> tuple[str, str]:
     caption = table.find("caption")
@@ -86,6 +147,7 @@ def extract_document(url: str, html: str, *, modified_header: str | None = None,
     page_title = (soup.title.get_text(" ", strip=True) if soup.title else "") or urlsplit(url).path.rsplit("/", 1)[-1] or "Untitled page"
     published = _date_from_meta(soup, ("article:published_time", "datePublished", "pubdate", "publish_date", "date"))
     modified = _date_from_meta(soup, ("article:modified_time", "dateModified", "last-modified")) or parse_date(modified_header)
+    chart_script_data = _chart_script_data(soup)
     root = soup.find(attrs={"role": "main"}) or soup.find("main") or soup.find("article") or soup.body or soup
     for node in list(root.find_all(["script", "style", "noscript", "nav", "footer", "form", "iframe"])):
         node.decompose()
@@ -102,7 +164,8 @@ def extract_document(url: str, html: str, *, modified_header: str | None = None,
             section_no += 1
             slices.append(ContentSlice(f"section_{section_no}_{slug(section_title)}", "section", section_title[:200], content, approximate_tokens(content), published))
         parts = []
-    for node in root.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "blockquote", "pre"]):
+    block_tags = ["h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "blockquote", "pre"]
+    for node in root.find_all(block_tags):
         if node.find_parent("table"):
             continue
         value = " ".join(node.stripped_strings)
@@ -114,6 +177,12 @@ def extract_document(url: str, html: str, *, modified_header: str | None = None,
         elif node.name == "li":
             parts.append(f"- {value}")
         else:
+            parts.append(value)
+    for node in root.find_all(["div", "section", "article"]):
+        if node.find(block_tags + ["table", "div", "section", "article"]):
+            continue
+        value = " ".join(node.stripped_strings)
+        if value:
             parts.append(value)
     emit()
     if not slices:
@@ -129,7 +198,10 @@ def extract_document(url: str, html: str, *, modified_header: str | None = None,
     chart_no = 0
     chart_partial = False
     for node in root.find_all(["figure", "canvas", "svg"]):
+        if node.name in {"canvas", "svg"} and node.find_parent("figure"):
+            continue
         attrs = " ".join(str(node.get(key, "")) for key in ("aria-label", "aria-description", "title", "class", "role"))
+        attrs += " " + " ".join(str(value) for key, value in node.attrs.items() if str(key).startswith("data-"))
         caption = node.find("figcaption") if node.name == "figure" else None
         svg_title = node.find("title") if node.name == "svg" else None
         caption_text = " ".join(caption.stripped_strings) if caption else ""
@@ -139,10 +211,14 @@ def extract_document(url: str, html: str, *, modified_header: str | None = None,
         if not is_chart:
             continue
         chart_no += 1
-        desc = " | ".join(item for item in (caption_text, title_text, attrs, visible_data) if item) or "Chart data is not available in page text."
-        if not re.search(r"\d", visible_data) and not re.search(r"axis|legend|series|\d", attrs + " " + caption_text + " " + title_text, re.I):
+        script_data = chart_script_data[chart_no - 1] if chart_no <= len(chart_script_data) else ""
+        desc = " | ".join(item for item in (caption_text, title_text, attrs, visible_data, script_data) if item) or "Chart data is not available in page text."
+        if not re.search(r"\d", desc) and not re.search(r"axis|legend|series|\d", attrs + " " + caption_text + " " + title_text, re.I):
             chart_partial = True
         slices.append(ContentSlice(f"chart_{chart_no}_{slug(caption_text or title_text or attrs)}", "chart", (caption_text or title_text or "Chart")[:200], desc, approximate_tokens(desc), published))
+    if not chart_no and chart_script_data:
+        for chart_no, desc in enumerate(chart_script_data, start=1):
+            slices.append(ContentSlice(f"chart_{chart_no}_data", "chart", "Chart data", desc, approximate_tokens(desc), published))
     text = "\n\n".join([page_title] + [item.content for item in slices])
     warnings: list[dict] = []
     if chart_partial:
