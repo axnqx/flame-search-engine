@@ -17,6 +17,12 @@ def test_extracts_evidence_from_generic_content_blocks():
     assert any("12,345 million dollars" in item.content for item in document.slices)
 
 
+def test_keeps_evidence_outside_a_partial_main_wrapper():
+    html = """<body><main><h1>Annual report</h1></main><div class='report-data'>Total assets were 98,765 million dollars.</div></body>"""
+    document = extract_document("https://example.org/report", html)
+    assert "98,765 million dollars" in document.text
+
+
 def test_chart_script_data_is_addressable_before_scripts_are_removed():
     html = """<main><h1>Revenue</h1><figure class='chart'><figcaption>Quarterly revenue</figcaption><canvas></canvas></figure><script>const config = {labels: ['Q1', 'Q2'], datasets: [{data: [10, 20]}]};</script></main>"""
     document = extract_document("https://example.org/revenue", html)

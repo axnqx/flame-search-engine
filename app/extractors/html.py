@@ -148,7 +148,10 @@ def extract_document(url: str, html: str, *, modified_header: str | None = None,
     published = _date_from_meta(soup, ("article:published_time", "datePublished", "pubdate", "publish_date", "date"))
     modified = _date_from_meta(soup, ("article:modified_time", "dateModified", "last-modified")) or parse_date(modified_header)
     chart_script_data = _chart_script_data(soup)
-    root = soup.find(attrs={"role": "main"}) or soup.find("main") or soup.find("article") or soup.body or soup
+    # Benchmark sources are often valid HTML without a reliable main/article
+    # boundary. Start from the body so evidence outside a partial main wrapper
+    # is not silently discarded; navigation and other chrome are removed below.
+    root = soup.body or soup
     for node in list(root.find_all(["script", "style", "noscript", "nav", "footer", "form", "iframe"])):
         node.decompose()
     for node in list(root.find_all(attrs={"hidden": True})) + list(root.find_all(attrs={"aria-hidden": "true"})):
