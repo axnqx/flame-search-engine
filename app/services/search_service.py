@@ -4,13 +4,13 @@ from datetime import date, datetime, timedelta
 import json
 import os
 from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
-from bs4 import BeautifulSoup
 from app.config import MAX_RESULTS
 from app.exceptions import EngineError
 from app.models import FindRequest, FindResponse, SearchResult
 from app.security.url_validation import validate_url
 from app.services.relevance_service import rank_documents
 from app.services.authentication_service import AuthenticationService
+from app.utils.html_parsing import parse_html
 
 
 def _with_query(url: str, query: str) -> str:
@@ -74,7 +74,7 @@ class SearchService:
             except (ValueError, TypeError):
                 candidates = []
         else:
-            soup = BeautifulSoup(page.body, "lxml")
+            soup = parse_html(page.body)
             anchors = soup.select("a.result__a[href]") or soup.find_all("a", href=True)
             for anchor in anchors:
                 title = " ".join(anchor.stripped_strings)

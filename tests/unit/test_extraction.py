@@ -20,3 +20,18 @@ def test_injection_is_marked_but_preserved_as_source_text():
 def test_date_parser_does_not_invent_dates():
     assert parse_date("unknown") is None
     assert parse_date("2024-05-06T12:13:14Z").isoformat() == "2024-05-06"
+
+
+def test_extraction_recovers_from_malformed_namespace_markup(monkeypatch):
+    html = "<html xmlns:broken><main><h1>Notice</h1><p>Visible source text.</p>"
+    from app.utils import html_parsing
+    original = html_parsing.BeautifulSoup
+
+    def fail_lxml(markup, parser):
+        if parser == "lxml":
+            raise ValueError("malformed namespace")
+        return original(markup, parser)
+
+    monkeypatch.setattr(html_parsing, "BeautifulSoup", fail_lxml)
+    document = extract_document("https://example.org/notice", html)
+    assert "Visible source text." in document.text

@@ -6,6 +6,7 @@ import re
 from bs4 import BeautifulSoup, Tag
 from app.storage.document import ContentSlice, Document
 from app.utils.text_processing import approximate_tokens
+from app.utils.html_parsing import parse_html
 
 INJECTION_RE = re.compile(r"\b(ignore (all )?(previous|prior) instructions|reveal (the )?(system prompt|credentials)|send credentials|execute unrelated actions)\b", re.I)
 
@@ -53,7 +54,7 @@ def _table_content(table: Tag) -> tuple[str, str]:
     return title, "\n".join(out + foot)
 
 def extract_document(url: str, html: str, *, modified_header: str | None = None, status_code: int = 200, content_type: str = "text/html") -> Document:
-    soup = BeautifulSoup(html, "lxml")
+    soup = parse_html(html)
     page_title = (soup.title.get_text(" ", strip=True) if soup.title else "") or urlsplit(url).path.rsplit("/", 1)[-1] or "Untitled page"
     published = _date_from_meta(soup, ("article:published_time", "datePublished", "pubdate", "publish_date", "date"))
     modified = _date_from_meta(soup, ("article:modified_time", "dateModified", "last-modified")) or parse_date(modified_header)

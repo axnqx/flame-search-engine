@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 import re
 import httpx
-from bs4 import BeautifulSoup
 from app.exceptions import EngineError
 from app.models import Account
 from app.security.url_validation import same_host, validate_url
+from app.utils.html_parsing import parse_html
 
 @dataclass
 class AuthResult:
@@ -16,7 +16,7 @@ class AuthResult:
 
 
 def is_login_shell(url: str, html: str) -> bool:
-    soup = BeautifulSoup(html, "lxml")
+    soup = parse_html(html)
     title = soup.title.get_text(" ", strip=True).casefold() if soup.title else ""
     path = urlsplit(url).path.casefold()
     password_inputs = soup.select('input[type="password"]')
@@ -132,7 +132,7 @@ class AuthenticationService:
                     if not same_host(destination, page_url):
                         return AuthResult(None, warning)
                     response = await client.get(destination)
-                soup = BeautifulSoup(response.text, "lxml")
+                soup = parse_html(response.text)
                 form = next((item for item in soup.find_all("form") if item.select_one('input[type="password"]')), None)
                 if form is None:
                     cookie = await self._browser_login(page_url, account, fetcher)

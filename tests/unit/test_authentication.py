@@ -9,3 +9,17 @@ def test_login_detection_requires_multiple_signals():
 
 def test_access_denied_without_content_is_auth_shell():
     assert is_login_shell("https://site.example/forum", "<title>Access denied</title><p>Sign in to continue.</p>")
+
+
+def test_login_detection_recovers_from_malformed_namespace_markup(monkeypatch):
+    html = "<html xmlns:broken><title>Sign in</title><form><input type='password'></form>"
+    from app.utils import html_parsing
+    original = html_parsing.BeautifulSoup
+
+    def fail_lxml(markup, parser):
+        if parser == "lxml":
+            raise ValueError("malformed namespace")
+        return original(markup, parser)
+
+    monkeypatch.setattr(html_parsing, "BeautifulSoup", fail_lxml)
+    assert is_login_shell("https://site.example/forum", html)
