@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flame Search Engine — Temporary Demo</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <p class="eyebrow">Temporary demonstration interface</p>
+      <h1>Flame Search Engine</h1>
+      <p>Explore the live search, inspect, and open API flow. This dashboard is demo-only and is not part of the production application.</p>
+      <div class="server-row">
+        <label for="apiBase">API base URL</label>
+        <input id="apiBase" value="http://127.0.0.1:8787" autocomplete="url">
+        <button id="healthButton" class="secondary">Check server</button>
+        <span id="healthStatus" class="status unknown">Not checked</span>
+      </div>
+    </header>
+
+    <section class="panel">
+      <div class="panel-heading"><span class="step">01</span><div><h2>Search</h2><p>Calls <code>POST /find</code></p></div></div>
+      <form id="searchForm" class="form-grid">
+        <label class="wide">Query<input id="query" required minlength="1" value="HTTP caching freshness"></label>
+        <label>Role<input id="role" value="engineering"></label>
+        <label>Freshness<select id="freshness"><option value="null">Any date</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
+        <button type="submit">Search</button>
+      </form>
+      <div id="searchLoading" class="loading" hidden>Searching…</div>
+      <div id="searchError" class="error" hidden></div>
+      <div id="results" class="results empty">Search results will appear here.</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading"><span class="step">02</span><div><h2>Inspect a result</h2><p>Select a result to call <code>POST /inspect</code></p></div></div>
+      <div id="selectedResult" class="selection empty">Choose a search result above.</div>
+      <div id="inspectLoading" class="loading" hidden>Inspecting…</div>
+      <div id="inspectError" class="error" hidden></div>
+      <div id="warnings" class="warnings"></div>
+      <div id="outline" class="outline empty">The document outline will appear here.</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading"><span class="step">03</span><div><h2>Open a slice</h2><p>Select an outline item to call <code>POST /open</code></p></div></div>
+      <div id="openLoading" class="loading" hidden>Opening slice…</div>
+      <div id="openError" class="error" hidden></div>
+      <article id="content" class="content empty">Slice content will appear here.</article>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
